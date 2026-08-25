@@ -1,5 +1,5 @@
 // groupAdminController.js
-const { checkUser, fetchDeposits, fetchWithdrawals } = require('../../models/group_admin/groupAdminModel');
+const { checkUser, fetchDeposits, fetchWithdrawals, approveWithdrawal, rejectWithdrawal } = require('../../models/group_admin/groupAdminModel');
 
 exports.fetchDeposits = async (req, res, next) => {
   try {
@@ -84,4 +84,45 @@ exports.adminCheck = async (req, res) => {
   }
 };
 
+exports.approveWithdrawal = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const withdrawalId = req.params.id;
 
+    const result = await approveWithdrawal(withdrawalId, userId);
+
+    return res.status(200).json({
+      success: true,
+      message: result.is_finalized
+        ? 'Withdrawal request approved and finalized.'
+        : 'Withdrawal approval recorded.',
+      data: result,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+    next(err);
+  }
+};
+
+exports.rejectWithdrawal = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const withdrawalId = req.params.id;
+    const { reason } = req.body;
+
+    const result = await rejectWithdrawal(withdrawalId, userId, reason);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Withdrawal request rejected successfully.',
+      data: result,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+    next(err);
+  }
+};
