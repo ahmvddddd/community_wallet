@@ -1,5 +1,45 @@
 // groupAdminController.js
-const { checkUser, fetchDeposits, fetchWithdrawals, approveWithdrawal, rejectWithdrawal } = require('../../models/group_admin/groupAdminModel');
+const { addAdminMember, checkUser, fetchDeposits, fetchWithdrawals, approveWithdrawal, rejectWithdrawal } = require('../../models/group_admin/groupAdminModel');
+
+
+exports.addAdminMember = async (req, res, next) => {
+  try {
+    const requestingUserId = req.user.id;
+    const { groupId } = req.params;
+    const { targetUserId, role = 'TREASURER' } = req.body;
+
+    if (!groupId || !targetUserId) {
+      return res.status(400).json({
+        message: 'Both groupId and targetUserId are required.',
+      });
+    }
+
+    // Validate schema role constraints ('TREASURER' or 'OWNER')
+    if (!['TREASURER', 'OWNER'].includes(role)) {
+      return res.status(400).json({
+        message: "Invalid admin role. Must be 'TREASURER' or 'OWNER'.",
+      });
+    }
+
+    const newAdmin = await addAdminMember({
+      groupId,
+      targetUserId,
+      requestingUserId,
+      role,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `User assigned as ${role} successfully.`,
+      data: newAdmin,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+    next(err);
+  }
+};
 
 exports.fetchDeposits = async (req, res, next) => {
   try {

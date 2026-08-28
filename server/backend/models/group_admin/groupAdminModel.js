@@ -2,6 +2,57 @@
 const pool = require('../../db/db');
 const crypto = require('crypto');
 
+
+exports.addAdminMember = async ({ groupId, targetUserId, requestingUserId, role = 'TREASURER' }) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // 1. Verify that the requesting user is an OWNER or TREASURER in this group
+    const checkAdminQuery = `
+      SELECT role_in_group 
+      FROM group_membership 
+      WHERE group_id = $1 AND user_id = $2 AND role_in_group IN ('OWNER', 'TREASURER')
+    `;
+    const adminCheck = await client.query(checkAdminQuery, [groupId, requestingUserId]);
+
+    if (adminCheck.rowCount === 0) {
+      const err = new Error('Access denied. You must be a group admin to assign admin roles.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    // 2. Verify target user exists
+    const userQuery = `SELECT id FROM "user" WHERE id = $1`;
+    const userCheck = await client.query(userQuery, [targetUserId]);
+
+    if (userCheck.rowCount === 0) {
+      const err = new Error('Target user not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    // 3. Insert or update the member's role to TREASURER/OWNER
+    const upsertMemberQuery = `
+      INSERT INTO group_membership (group_id, user_id, role_in_group)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (group_id, user_id) 
+      DO UPDATE SET role_in_group = EXCLUDED.role_in_group
+      RETURNING group_id, user_id, role_in_group, joined_at;
+    `;
+
+    const result = await client.query(upsertMemberQuery, [groupId, targetUserId, role]);
+
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
 exports.checkUser = async (user_id) => {
   const q = `
     SELECT 1
@@ -413,20 +464,43 @@ exports.approveWithdrawal = async (withdrawalId, userId) => {
     // 9. Execute state updates atomically if threshold reached
     if (currentApprovals >= requiredApprovals) {
       // Explicitly lock the group account without implicit ORDER BY / LIMIT
-      const accountQuery = `
+      // const accountQuery = `
+      //   SELECT id 
+      //   FROM account 
+      //   WHERE group_id = $1 
+      //   FOR UPDATE
+      // `;
+      // const accountRes = await client.query(accountQuery, [withdrawal.group_id]);
+
+      // if (accountRes.rowCount === 0) {
+      //   const err = new Error('No account found for this group wallet.');
+      //   err.statusCode = 400;
+      //   throw err;
+      // }
+      // const accountId = accountRes.rows[0].id;
+
+      // Explicitly lock and enforce exactly 1 account per group
+        const accountQuery = `
         SELECT id 
         FROM account 
         WHERE group_id = $1 
         FOR UPDATE
-      `;
-      const accountRes = await client.query(accountQuery, [withdrawal.group_id]);
+        `;
+        const accountRes = await client.query(accountQuery, [withdrawal.group_id]);
 
-      if (accountRes.rowCount === 0) {
+        if (accountRes.rowCount === 0) {
         const err = new Error('No account found for this group wallet.');
         err.statusCode = 400;
         throw err;
-      }
-      const accountId = accountRes.rows[0].id;
+        }
+
+        if (accountRes.rowCount > 1) {
+        const err = new Error('Data integrity violation: Multiple accounts found for group.');
+        err.statusCode = 500;
+        throw err;
+        }
+
+        const accountId = accountRes.rows[0].id;
 
       // Calculate balance after securing account lock
       const balanceQuery = `SELECT balance_kobo FROM vw_group_balance WHERE group_id = $1`;
