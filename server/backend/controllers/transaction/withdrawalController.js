@@ -9,6 +9,7 @@ const { createWithdrawalRequest,
 const { validateTransactionPin } = require('./transactionPinController');
 const pool = require('../../db/db');
 const Joi = require('joi');
+const { executeWithdrawal } = require('../../models/transaction/withdrawalModel');
 // const uuidv4 = (...args) => import("uuid").then(mod => mod.v4(...args));
 
 
@@ -344,5 +345,48 @@ exports.getWithdrawalDetails = async (req, res) => {
   } catch (error) {
     console.error("getWithdrawalDetail error:", error);
     return res.status(500).json({ message: error.message });
+  }
+};
+
+
+exports.executeWithdrawalController = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      pin: Joi.string()
+        .length(4)
+        .pattern(/^[0-9]+$/)
+        .required()
+        .messages({
+          'string.length': 'PIN must be exactly 4 digits.',
+          'string.pattern.base': 'PIN must only contain numeric characters.',
+          'any.required': 'Transaction PIN is required.',
+        }),
+    });
+
+    const { error, value } = schema.validate(req.body);
+
+    if (error) {
+      return res.status(400).json({
+        message: 'Validation failed',
+        details: error.details[0].message,
+      });
+    }
+
+    const userId = req.user.id;
+    const withdrawalId = req.params.id;
+    const { pin } = value;
+
+    const result = await executeWithdrawal({ withdrawalId, userId, pin });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Simulated withdrawal executed successfully.',
+      data: result,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+    next(err);
   }
 };
