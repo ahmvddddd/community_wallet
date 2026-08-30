@@ -317,17 +317,8 @@ exports.getDetail = async (withdrawalId, userId) => {
 };
 
 
-const ensureAuditColumns = async (client) => {
-  await client.query(`
-    ALTER TABLE withdrawal_request
-      ADD COLUMN IF NOT EXISTS executed_at TIMESTAMP,
-      ADD COLUMN IF NOT EXISTS executed_by UUID REFERENCES "user"(id),
-      ADD COLUMN IF NOT EXISTS reference TEXT UNIQUE;
-  `);
-};
-
 exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
- 
+  // 1. Pre-transaction PIN validation
   if (!pin) {
     const err = new Error('Transaction PIN is required.');
     err.statusCode = 400;
@@ -346,9 +337,8 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
 
   try {
     await client.query('BEGIN');
-    await ensureAuditColumns(client);
 
-    // 2. Lock withdrawal request row exclusively
+    // 2. Lock withdrawal request row
     const lockQuery = `
       SELECT 
         wr.id,
@@ -371,7 +361,7 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
 
     const withdrawal = lockRes.rows[0];
 
-    // 3. Verify request is approved and not yet executed
+    // 3. Ensure status is APPROVED and not executed
     if (withdrawal.status !== 'APPROVED') {
       const err = new Error(`Withdrawal request cannot be executed (current status: ${withdrawal.status}).`);
       err.statusCode = 400;
@@ -384,14 +374,14 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
       throw err;
     }
 
-    // 4. Verify request expiration
+    // 4. Check expiration
     if (withdrawal.expires_at && new Date(withdrawal.expires_at) < new Date()) {
       const err = new Error('Withdrawal request has expired.');
       err.statusCode = 400;
       throw err;
     }
 
-    // 5. Verify user is group admin (OWNER or TREASURER)
+    // 5. Verify admin permission
     const roleQuery = `
       SELECT role_in_group
       FROM group_membership
@@ -405,7 +395,7 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
       throw err;
     }
 
-    // 6. Lock the group account row exclusively to serialize concurrent execution
+    // 6. Lock single group account
     const accountQuery = `
       SELECT id 
       FROM account 
@@ -429,10 +419,10 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
     const accountId = accountRes.rows[0].id;
     const withdrawalAmount = Number(withdrawal.amount_kobo);
 
-    // 7. Calculate real-time available balance post-account lock
-    const balanceQuery = `SELECT balance_kobo FROM vw_group_balance WHERE group_id = $1`;
-    const balanceRes = await client.query(balanceQuery, [withdrawal.group_id]);
-    const previousBalance = balanceRes.rows[0] ? Number(balanceRes.rows[0].balance_kobo) : 0;
+    // 7. Verify pre-execution balance from vw_group_balance
+    const preBalanceQuery = `SELECT balance_kobo FROM vw_group_balance WHERE group_id = $1`;
+    const preBalanceRes = await client.query(preBalanceQuery, [withdrawal.group_id]);
+    const previousBalance = preBalanceRes.rows[0] ? Number(preBalanceRes.rows[0].balance_kobo) : 0;
 
     if (previousBalance < withdrawalAmount) {
       const err = new Error(`Insufficient group balance. Available: ${previousBalance} kobo, Required: ${withdrawalAmount} kobo.`);
@@ -440,7 +430,7 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
       throw err;
     }
 
-    // 8. Generate cryptographically unique reference and insert DEBIT ledger entry
+    // 8. Single DEBIT ledger insertion
     const reference = `WD-EXEC-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
     await client.query(
@@ -452,8 +442,19 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
       [withdrawal.group_id, accountId, withdrawalAmount, reference, userId]
     );
 
-    // 9. Mark withdrawal request as executed with audit attributes
-    await client.query(
+    // 9. Re-query vw_group_balance within the same transaction to verify view calculation
+    const postBalanceRes = await client.query(preBalanceQuery, [withdrawal.group_id]);
+    const actualPostBalance = postBalanceRes.rows[0] ? Number(postBalanceRes.rows[0].balance_kobo) : 0;
+    const expectedPostBalance = previousBalance - withdrawalAmount;
+
+    if (actualPostBalance !== expectedPostBalance) {
+      const err = new Error(`Balance calculation discrepancy. Expected: ${expectedPostBalance}, Found: ${actualPostBalance}.`);
+      err.statusCode = 500;
+      throw err;
+    }
+
+    // 10. Update withdrawal audit attributes and capture exact DB timestamp via RETURNING
+    const updateRes = await client.query(
       `
       UPDATE withdrawal_request
       SET 
@@ -461,11 +462,12 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
         executed_by = $2,
         reference = $3
       WHERE id = $1
+      RETURNING executed_at, executed_by, reference
       `,
       [withdrawalId, userId, reference]
     );
 
-    const newBalance = previousBalance - withdrawalAmount;
+    const auditData = updateRes.rows[0];
 
     await client.query('COMMIT');
 
@@ -476,10 +478,10 @@ exports.executeWithdrawal = async ({ withdrawalId, userId, pin }) => {
       is_executed: true,
       amount_kobo: withdrawalAmount,
       previous_balance_kobo: previousBalance,
-      new_balance_kobo: newBalance,
-      reference: reference,
-      executed_by: userId,
-      executed_at: new Date()
+      new_balance_kobo: actualPostBalance,
+      reference: auditData.reference,
+      executed_by: auditData.executed_by,
+      executed_at: auditData.executed_at,
     };
   } catch (err) {
     await client.query('ROLLBACK');
