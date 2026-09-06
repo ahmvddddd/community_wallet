@@ -6,6 +6,7 @@ const { createWithdrawalRequest,
   updateWithdrawalStatusToRejected,
   getGroupWithdrawals,
   getDetail } = require('../../models/transaction/withdrawalModel');
+const {checkUser} = require('../../models/group_admin/groupAdminModel');
 const { validateTransactionPin } = require('./transactionPinController');
 const pool = require('../../db/db');
 const Joi = require('joi');
@@ -46,14 +47,10 @@ exports.withdrawalRequest = async (req, res) => {
     }
 
 
-    const memberResult = await pool.query(
-      'SELECT user_id FROM group_membership WHERE user_id = $1 AND group_id = $2',
-      [userId, groupId],
-    );
-
-    if (memberResult.rows.length === 0) {
+    const isAdmin = await checkUser(userId);
+    if (!isAdmin) {
       return res.status(403).json({
-        error: 'You are not authorised to make withdrawal requests for this group',
+        message: 'Access denied. Admin privileges required.',
       });
     }
 
