@@ -18,7 +18,7 @@ This document outlines the operational roadmap and technical blueprint for final
 
 #### 2. Complete Withdrawal Page & Withdrawal Actions (`/withdrawals`) — [COMPLETED]
 - **Current State:** Withdrawal workflow is implemented across the backend withdrawal engine, group-admin workflow, and corresponding frontend interfaces.
-- **Goal:** Enable simulated deposits and withdrawals to and from group accounts, PIN/security checks, administrative approvals, and atomic execution with financial integrity controls.
+- **Goal:** Enable simulated withdrawals from group accounts with PIN/security checks, administrative approvals, and atomic execution with financial integrity controls.
 - **Completed Deliverables & Implemented Safeguards:**
   - **OWNER / TREASURER Approval & Decline Permissions:** Role checks (`role_in_group IN ('OWNER', 'TREASURER')`) strictly enforce that only authorized group administrators can approve, decline, or execute group withdrawals.
   - **Approval Threshold Enforcement:** Multi-signature requirement logic dynamically compares active approval counts against the group's `approvals_required` setting before transitioning a request status to `APPROVED`.
