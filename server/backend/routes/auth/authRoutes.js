@@ -10,5 +10,6 @@ router.post('/login', limitLogin, validateLogin, auth.login);
 router.post('/refresh', limitRefresh, auth.refresh);
 router.post('/logout', auth.logout);
 router.post('/logout-all', ensureAuth, auth.logoutAll);
+router.get('/me', ensureAuth, auth.getCurrentUser);
 
 module.exports = router;

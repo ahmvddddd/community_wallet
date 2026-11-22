@@ -67,13 +67,24 @@ This document outlines the operational roadmap and technical blueprint for final
 - When an authorized user tries to access an admin route or route they do not have access to, it redirects to the `/groups` page if their token is valid or redirects to `/login` if the token is invalid.  
 - When an unauthorized user tries to access an authorized resource it redirects to the `/login` page.  
 
-#### 4. Project-Wide Refactor for Auth Alignment
-
-- **Goal:** Update all existing pages, components, and API client interceptors to conform to the new `auth/` architecture.  
-- **Key Deliverables:**
-  - Wrap API interceptors with automatic JWT token attachment and 401/403 refresh token flows.  
-  - Update route guards (`ProtectedRoute` / middleware) across Member and Admin routes based on role permissions.  
-  - Eliminate redundant state management and unify session lifecycle management.  
+#### 4. Auth API Architecture & Interceptor Foundation — [COMPLETED]
+- **Current State:** API client interceptor, in-memory token storage, silent refresh mechanism, and end-to-end verification test suite implemented and passing.
+- **Goal:** Establish a secure, centralized API client capable of transparent token management, single-flight refresh deduplication, and resilient error propagation.
+- **Completed Deliverables & Implemented Safeguards:**
+  - **In-Memory Access Token Storage (`tokenStorage`):** Short-lived JWT Bearer tokens reside strictly in memory to prevent XSS vulnerability exposure, avoiding local or session storage leakage.
+  - **Centralized API Client (`apiClient`):** Wrapper around fetch that automatically attaches `Authorization: Bearer <token>`, manages CORS credentials (`credentials: "include"`), and standardizes errors into structured `ApiError` instances.
+  - **Silent Token Refresh Execution (`executeRefresh`):** Intercepts HTTP 401 status codes on protected routes and transparently issues `POST /api/v1/auth/refresh` using secure, HTTP-only refresh cookies.
+  - **Single-Flight Refresh Deduplication (`inFlightRefreshPromise`):** Prevents token rotation race conditions by coalescing multiple concurrent 401 requests into a single in-flight refresh promise before retrying all original calls in parallel.
+  - **Infinite Retry Loop Safeguard:** If refresh execution returns 401/failure, token storage is instantly purged and a 401 exception is thrown, halting endless retry loops and resetting authentication state safely.
+  - **Non-401 Error Passthrough:** Preserves backend status codes (e.g., HTTP 403 Forbidden) and returns them directly to application callers without triggering unnecessary token refresh cycles.
+  - **End-to-End Test Suite Verification:** Created an isolated diagnostic verification page (`/dev/test-phase1`) validating all 7 behavioral paths with zero test state pollution:
+    1. Valid Login & Memory Storage (`PASS`)
+    2. Valid Bearer Token Call (`PASS`)
+    3. Expired Access Token Auto-Refresh & Request Retry (`PASS`)
+    4. Concurrent 401 Single-Flight Refresh Deduplication (`PASS`)
+    5. Refresh Failure Storage Cleanup & Safeguard (`PASS`)
+    6. Non-401 Status Passthrough (`PASS`)
+    7. Logout & Local Storage Purge (`PASS`) 
 
 ### Phase 2: Backend Security, Validation & Architecture Refactoring
 
@@ -145,47 +156,18 @@ This document outlines the operational roadmap and technical blueprint for final
 
 ## 🗓️ Implementation Action Matrix
 
-| **Phase**    | **Component / Module** | **Key Task**                    | **Status / Success Criteria** |
-| ------------ | ---------------------- | ------------------------------- | ----------------------------- |
-| **Frontend** | `/ledger`              | Dynamic state & API integration |                               |
-
-Pending — Paginated, filterable transaction history  
-
+| **Phase** | **Component / Module** | **Key Task** | **Status / Success Criteria** |
+| :--- | :--- | :--- | :--- |
+| **Frontend** | `/ledger` | Dynamic state & API integration | **Pending** — Paginated, filterable transaction history |
 | **Frontend** | `/withdrawals` | Action handlers & completed withdrawal workflow | **COMPLETED** — PIN validation, multi-sig approvals, row-level locks, balance checks, atomic DEBIT insertion |
-| ---------------------- | -------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Frontend**           | `auth/` Structure & Access | Folder reorganization & role-based guards |                                                                                                          |
-
-Pending — Granular access control for Public, Member, and Admin routes  
-
-| **Backend** | Validation Layer | Dedicated validator files |   |
-| ----------- | ---------------- | ------------------------- | - |
-
-Pending — Modular schema validation firing before controllers  
-
-| **Backend** | Controllers | Refactor payload handling |   |
-| ----------- | ----------- | ------------------------- | - |
-
-Pending — Lean controllers focused purely on business logic execution  
-
-| **Backend** | Rate Limiting | Route limiter middleware |   |
-| ----------- | ------------- | ------------------------ | - |
-
-Pending — Enforced rate caps on sensitive & general API routes[cite: 2]
-
-| **General** | Testing & QA | Component & flow testing |   |
-| ----------- | ------------ | ------------------------ | - |
-
-Pending — Zero critical bugs on ledger paths[cite: 2]
-
-| **General** | Security Audit | Input, session, & authorization checks |   |
-| ----------- | -------------- | -------------------------------------- | - |
-
-Pending — Robust protection against unauthorized access & abuse[cite: 2]
-
-| **General** | Documentation | Final v1 walkthrough & docs |   |
-| ----------- | ------------- | --------------------------- | - |
-
-In Progress — Up-to-date specs, setup guides, and walkthrough materials[cite: 2]
+| **Frontend** | `auth/` & `apiClient` | Auth API Interceptor, Refresh Architecture & Token Storage | **COMPLETED** — In-memory storage, silent 401 refresh, single-flight deduplication, 7/7 test suite passed |
+| **Frontend** | `auth/` Access Layer | Role-based guards & Zustand Auth Store (`useAuthStore`, `useGroupAccess`) | **In Progress** — Group-scoped permission resolution (Phase 2) |
+| **Backend** | Validation Layer | Dedicated validator files | **Pending** — Modular schema validation firing before controllers |
+| **Backend** | Controllers | Refactor payload handling | **Pending** — Lean controllers focused purely on business logic execution |
+| **Backend** | Rate Limiting | Route limiter middleware | **Pending** — Enforced rate caps on sensitive & general API routes |
+| **General** | Testing & QA | Component & flow testing | **Pending** — Zero critical bugs on ledger and withdrawal paths |
+| **General** | Security Audit | Input, session, & authorization checks | **Pending** — Protection against unauthorized access & abuse |
+| **General** | Documentation | Final v1 walkthrough & docs | **In Progress** — Up-to-date specs, setup guides, and walkthrough materials |
 
 ## 🚀 Post-v1 Backlog (v2 Scope)
 

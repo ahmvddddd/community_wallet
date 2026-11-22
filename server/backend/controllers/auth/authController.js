@@ -4,7 +4,8 @@ const {
   createUser,
   getUserLoginData,
   verifyPassword,
-  audit
+  audit,
+  getUserById,
 } = require('../../models/auth/authModel');
 
 const {
@@ -224,6 +225,37 @@ exports.logoutAll = async (req, res) => {
 
     return res.status(500).json({ error: 'Server error' });
 
+  } finally {
+    client.release();
+  }
+};
+
+
+exports.getCurrentUser = async (req, res) => {
+  const client = await pool.connect();
+
+  try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const user = await getUserById(client, req.user.id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    return res.status(200).json({
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        created_at: user.created_at
+      }
+    });
+
+  } catch (err) {
+    console.error('Get current user error:', err);
+    return res.status(500).json({ message: 'Server error' });
   } finally {
     client.release();
   }

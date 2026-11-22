@@ -81,3 +81,15 @@ exports.createUser = async (client, email, password, name) => {
 exports.verifyPassword = async (hash, password) => {
   return argon2.verify(hash, password);
 };
+
+exports.getUserById = async (client, userId) => {
+  const { rows } = await client.query(
+    `SELECT id, email, name, created_at 
+     FROM "user" 
+     WHERE id = $1`,
+    [userId]
+  );
+
+  if (!rows[0]) return null;
+  return decryptFields(rows[0], USER_SECURE_FIELDS);
+};

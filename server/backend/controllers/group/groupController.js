@@ -334,8 +334,28 @@ exports.getGroupActivity = async (req, res) => {
 exports.getGroupWithdrawals = async (req, res) => {
   try {
     const { group_id } = req.params;
-    const page = parseInt(req.query.page || "1", 10);
-    const pageSize = parseInt(req.query.pageSize || "20", 10);
+    const rawPage = req.query.page !== undefined ? String(req.query.page) : "1";
+    const rawPageSize = req.query.pageSize !== undefined ? String(req.query.pageSize) : "20";
+
+    if (!/^[1-9]\d*$/.test(rawPage) || !/^[1-9]\d*$/.test(rawPageSize)) {
+      return res.status(400).json({
+        status: "error",
+        message: "page and pageSize must be positive integers",
+      });
+    }
+
+    const page = Number(rawPage);
+    const pageSize = Number(rawPageSize);
+    const MAX_PAGE_SIZE = 100;
+
+    if (pageSize > MAX_PAGE_SIZE) {
+      return res.status(400).json({
+        status: "error",
+        message: `pageSize cannot exceed ${MAX_PAGE_SIZE}`,
+      });
+    }
+
+    const status = req.query.status ? String(req.query.status).toUpperCase() : null;
 
     if (!group_id) {
       return res.status(400).json({
@@ -359,10 +379,9 @@ exports.getGroupWithdrawals = async (req, res) => {
         .json({ error: "You are not a member of this group" });
     }
 
-    // UPDATED: Pass req.user.id as the 4th argument to trigger role-based withdrawal masking
     const [withdrawals, total] = await Promise.all([
-      groupModel.getGroupWithdrawals(group_id, page, pageSize, req.user.id),
-      groupModel.getGroupWithdrawalCount(group_id),
+      groupModel.getGroupWithdrawals(group_id, page, pageSize, req.user.id, status),
+      groupModel.getGroupWithdrawalCount(group_id, status),
     ]);
 
     return res.status(200).json({
@@ -456,5 +475,33 @@ exports.getGroupWithdrawalDetails = async (req, res) => {
       status: "error",
       message: "Internal server error",
     });
+  }
+};
+
+exports.getGroupMembership = async (req, res) => {
+  try {
+    const { group_id } = req.params;
+
+    if (!group_id) {
+      return res.status(400).json({ error: "group_id parameter is required" });
+    }
+
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const membership = await groupModel.getGroupMembership(group_id, req.user.id);
+
+    if (!membership) {
+      // HTTP 403 signals "not_member" to the frontend useGroupAccess hook
+      return res.status(403).json({ error: "You are not a member of this group" });
+    }
+
+    return res.status(200).json({
+      membership
+    });
+  } catch (error) {
+    console.error("Error fetching group membership:", error);
+    return res.status(500).json({ error: "Internal server error" });
   }
 };

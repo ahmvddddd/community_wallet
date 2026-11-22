@@ -472,9 +472,19 @@ exports.getGroupWithdrawals = async (
   groupId,
   page = 1,
   pageSize = 20,
-  requestingUserId = null
+  requestingUserId = null,
+  status = null
 ) => {
   const offset = (page - 1) * pageSize;
+  const queryParams = [groupId];
+  let statusClause = "";
+
+  if (status) {
+    queryParams.push(status);
+    statusClause = `AND wr.status = $${queryParams.length}`;
+  }
+
+  queryParams.push(pageSize, offset);
 
   const query = `
     SELECT 
@@ -491,12 +501,12 @@ exports.getGroupWithdrawals = async (
       wr.created_at
     FROM withdrawal_request wr
     JOIN "user" u ON u.id = wr.requested_by
-    WHERE wr.group_id = $1
+    WHERE wr.group_id = $1 ${statusClause}
     ORDER BY wr.created_at DESC
-    LIMIT $2 OFFSET $3
+    LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}
   `;
 
-  const { rows } = await pool.query(query, [groupId, pageSize, offset]);
+  const { rows } = await pool.query(query, queryParams);
 
   let isAdmin = false;
   if (requestingUserId) {
@@ -509,13 +519,20 @@ exports.getGroupWithdrawals = async (
   });
 };
 
-exports.getGroupWithdrawalCount = async (groupId) => {
-  const query = `
+exports.getGroupWithdrawalCount = async (groupId, status = null) => {
+  let query = `
     SELECT COUNT(*)::int AS count 
     FROM withdrawal_request 
     WHERE group_id = $1
   `;
-  const { rows } = await pool.query(query, [groupId]);
+  const params = [groupId];
+
+  if (status) {
+    params.push(status);
+    query += ` AND status = $2`;
+  }
+
+  const { rows } = await pool.query(query, params);
   return rows[0]?.count ?? 0;
 };
 
@@ -589,4 +606,27 @@ exports.getGroupMemberRole = async (groupId, userId) => {
   `;
   const { rows } = await pool.query(query, [groupId, userId]);
   return rows.length ? rows[0].role_in_group : null;
+};
+
+exports.getGroupMembership = async (groupId, userId) => {
+  const query = `
+    SELECT 
+      group_id,
+      user_id,
+      role_in_group,
+      joined_at
+    FROM group_membership
+    WHERE group_id = $1 AND user_id = $2
+    LIMIT 1
+  `;
+  const { rows } = await pool.query(query, [groupId, userId]);
+  if (rows.length === 0) return null;
+
+  return {
+    groupId: rows[0].group_id,
+    userId: rows[0].user_id,
+    role: rows[0].role_in_group,
+    status: "active",
+    joinedAt: rows[0].joined_at
+  };
 };

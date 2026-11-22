@@ -15,5 +15,6 @@ router.get("/:group_id/withdrawal-details/:withdrawal_id", ensureAuth, group.get
 router.get("/:group_id/members", ensureAuth, group.groupMembers);
 router.get("/:group_id/deposit-account", group.getGroupDepositAccount);
 router.get("/:group_id/activity", ensureAuth, group.getGroupActivity);
+router.get('/:group_id/members/me', ensureAuth, group.getGroupMembership);
 
 module.exports = router;
