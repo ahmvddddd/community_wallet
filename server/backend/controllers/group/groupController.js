@@ -348,6 +348,13 @@ exports.getGroupWithdrawals = async (req, res) => {
     const pageSize = Number(rawPageSize);
     const MAX_PAGE_SIZE = 100;
 
+    if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) {
+      return res.status(400).json({
+        status: "error",
+        message: "page and pageSize must be safe integers",
+      });
+    }
+
     if (pageSize > MAX_PAGE_SIZE) {
       return res.status(400).json({
         status: "error",
