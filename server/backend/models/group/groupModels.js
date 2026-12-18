@@ -577,7 +577,11 @@ exports.getGroupWithdrawalById = async (
   return sanitizeWithdrawal(dec, isAdmin);
 };
 
-exports.getWithdrawalApprovalHistory = async (groupId, withdrawalId) => {
+exports.getWithdrawalApprovalHistory = async (
+  groupId,
+  withdrawalId,
+  requestingUserId = null
+) => {
   const query = `
     SELECT 
       a.id AS approval_id,
@@ -594,7 +598,20 @@ exports.getWithdrawalApprovalHistory = async (groupId, withdrawalId) => {
   `;
 
   const { rows } = await pool.query(query, [withdrawalId, groupId]);
-  return rows.map((row) => decryptFields(row, USER_SECURE_FIELDS));
+
+  let isAdmin = false;
+  if (requestingUserId) {
+    isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
+  }
+
+  return rows.map((row) => {
+    const dec = decryptFields(row, USER_SECURE_FIELDS);
+    if (!isAdmin) {
+      const { approver_email, ...rest } = dec;
+      return rest;
+    }
+    return dec;
+  });
 };
 
 exports.getGroupMemberRole = async (groupId, userId) => {
