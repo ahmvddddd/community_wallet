@@ -1,7 +1,31 @@
 const pool = require('../../db/db');
 const { decryptFields } = require('../../utils/secureFields');
-const { LEDGER_SECURE_FIELDS, USER_SECURE_FIELDS } = require('../../utils/secureFieldMaps');
+const {
+  LEDGER_SECURE_FIELDS,
+  USER_SECURE_FIELDS,
+  WITHDRAWAL_SECURE_FIELDS,
+} = require('../../utils/secureFieldMaps');
 
+const WITHDRAWAL_ALL_SECURE_FIELDS = Array.from(
+  new Set([
+    ...USER_SECURE_FIELDS,
+    ...WITHDRAWAL_SECURE_FIELDS,
+    'requester_email',
+    'approver_email',
+  ])
+);
+
+const maskEmail = (email) => {
+  if (!email || typeof email !== 'string') return email;
+  if (email.startsWith('v1:') || !email.includes('@')) return '***';
+
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return '***';
+
+  return local.length > 2
+    ? `${local[0]}***${local.slice(-1)}@${domain}`
+    : `***@${domain}`;
+};
 
 exports.getBalance = async (groupId) => {
     const q = 'SELECT * FROM vw_group_balance WHERE group_id = $1';
@@ -187,30 +211,64 @@ exports.isGroupAdmin = async (userId, groupId) => {
   return sanitized;
 };
 
+// const sanitizeWithdrawal = (withdrawal, isAdmin = false) => {
+//   if (!withdrawal) return null;
+
+//   const sanitized = { ...withdrawal };
+
+//   if (!isAdmin) {
+    
+//     if (sanitized.requester_email) {
+//       const [local, domain] = sanitized.requester_email.split("@");
+//       sanitized.requester_email =
+//         local.length > 2
+//           ? `${local[0]}***${local.slice(-1)}@${domain}`
+//           : `***@${domain}`;
+//     }
+
+//     if (sanitized.beneficiary && typeof sanitized.beneficiary === "object") {
+//       const ben = { ...sanitized.beneficiary };
+//       if (ben.account_number && typeof ben.account_number === "string") {
+//         ben.account_number =
+//           ben.account_number.length > 4
+//             ? "****" + ben.account_number.slice(-4)
+//             : "****";
+//       }
+//       sanitized.beneficiary = ben;
+//     }
+//   }
+
+//   return sanitized;
+// };
+
 const sanitizeWithdrawal = (withdrawal, isAdmin = false) => {
   if (!withdrawal) return null;
 
   const sanitized = { ...withdrawal };
 
   if (!isAdmin) {
-    
     if (sanitized.requester_email) {
-      const [local, domain] = sanitized.requester_email.split("@");
-      sanitized.requester_email =
-        local.length > 2
-          ? `${local[0]}***${local.slice(-1)}@${domain}`
-          : `***@${domain}`;
+      sanitized.requester_email = maskEmail(sanitized.requester_email);
     }
 
-    if (sanitized.beneficiary && typeof sanitized.beneficiary === "object") {
-      const ben = { ...sanitized.beneficiary };
-      if (ben.account_number && typeof ben.account_number === "string") {
-        ben.account_number =
-          ben.account_number.length > 4
-            ? "****" + ben.account_number.slice(-4)
-            : "****";
+    if (sanitized.beneficiary && typeof sanitized.beneficiary === 'object') {
+      if (typeof sanitized.beneficiary.encrypted === 'string') {
+        sanitized.beneficiary = null;
+      } else {
+        const ben = { ...sanitized.beneficiary };
+        if (ben.account_number && typeof ben.account_number === 'string') {
+          ben.account_number =
+            ben.account_number.length > 4
+              ? '****' + ben.account_number.slice(-4)
+              : '****';
+        }
+        sanitized.beneficiary = ben;
       }
-      sanitized.beneficiary = ben;
+    } else if (
+      typeof sanitized.beneficiary === 'string' &&
+      sanitized.beneficiary.startsWith('v1:')
+    ) {
+      sanitized.beneficiary = null;
     }
   }
 
@@ -468,6 +526,57 @@ exports.groupActivity = async (groupId, limit = 20) => {
 };
 
 
+// exports.getGroupWithdrawals = async (
+//   groupId,
+//   page = 1,
+//   pageSize = 20,
+//   requestingUserId = null,
+//   status = null
+// ) => {
+//   const offset = (page - 1) * pageSize;
+//   const queryParams = [groupId];
+//   let statusClause = "";
+
+//   if (status) {
+//     queryParams.push(status);
+//     statusClause = `AND wr.status = $${queryParams.length}`;
+//   }
+
+//   queryParams.push(pageSize, offset);
+
+//   const query = `
+//     SELECT 
+//       wr.id,
+//       wr.group_id,
+//       wr.amount_kobo,
+//       wr.beneficiary,
+//       wr.reason,
+//       wr.status,
+//       wr.requested_by,
+//       u.name AS requester_name,
+//       u.email AS requester_email,
+//       wr.expires_at,
+//       wr.created_at
+//     FROM withdrawal_request wr
+//     JOIN "user" u ON u.id = wr.requested_by
+//     WHERE wr.group_id = $1 ${statusClause}
+//     ORDER BY wr.created_at DESC
+//     LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}
+//   `;
+
+//   const { rows } = await pool.query(query, queryParams);
+
+//   let isAdmin = false;
+//   if (requestingUserId) {
+//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
+//   }
+
+//   return rows.map((row) => {
+//     const dec = decryptFields(row, USER_SECURE_FIELDS);
+//     return sanitizeWithdrawal(dec, isAdmin);
+//   });
+// };
+
 exports.getGroupWithdrawals = async (
   groupId,
   page = 1,
@@ -477,7 +586,7 @@ exports.getGroupWithdrawals = async (
 ) => {
   const offset = (page - 1) * pageSize;
   const queryParams = [groupId];
-  let statusClause = "";
+  let statusClause = '';
 
   if (status) {
     queryParams.push(status);
@@ -514,7 +623,7 @@ exports.getGroupWithdrawals = async (
   }
 
   return rows.map((row) => {
-    const dec = decryptFields(row, USER_SECURE_FIELDS);
+    const dec = decryptFields(row, WITHDRAWAL_ALL_SECURE_FIELDS);
     return sanitizeWithdrawal(dec, isAdmin);
   });
 };
@@ -536,6 +645,46 @@ exports.getGroupWithdrawalCount = async (groupId, status = null) => {
   return rows[0]?.count ?? 0;
 };
 
+
+// exports.getGroupWithdrawalById = async (
+//   groupId,
+//   withdrawalId,
+//   requestingUserId = null
+// ) => {
+//   const query = `
+//     SELECT 
+//       wr.id,
+//       wr.group_id,
+//       g.name AS group_name,
+//       wr.amount_kobo,
+//       wr.beneficiary,
+//       wr.reason,
+//       wr.status,
+//       wr.requested_by,
+//       u.name AS requester_name,
+//       u.email AS requester_email,
+//       g.approvals_required,
+//       wr.expires_at,
+//       wr.created_at
+//     FROM withdrawal_request wr
+//     JOIN "user" u ON u.id = wr.requested_by
+//     JOIN "group" g ON g.id = wr.group_id
+//     WHERE wr.id = $1 AND wr.group_id = $2
+//   `;
+
+//   const { rows } = await pool.query(query, [withdrawalId, groupId]);
+//   if (!rows.length) return null;
+
+//   const dec = decryptFields(rows[0], USER_SECURE_FIELDS);
+
+//   // Check admin rights for data minimization
+//   let isAdmin = false;
+//   if (requestingUserId) {
+//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
+//   }
+
+//   return sanitizeWithdrawal(dec, isAdmin);
+// };
 
 exports.getGroupWithdrawalById = async (
   groupId,
@@ -566,9 +715,8 @@ exports.getGroupWithdrawalById = async (
   const { rows } = await pool.query(query, [withdrawalId, groupId]);
   if (!rows.length) return null;
 
-  const dec = decryptFields(rows[0], USER_SECURE_FIELDS);
+  const dec = decryptFields(rows[0], WITHDRAWAL_ALL_SECURE_FIELDS);
 
-  // Check admin rights for data minimization
   let isAdmin = false;
   if (requestingUserId) {
     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
@@ -576,6 +724,44 @@ exports.getGroupWithdrawalById = async (
 
   return sanitizeWithdrawal(dec, isAdmin);
 };
+
+// exports.getWithdrawalApprovalHistory = async (
+//   groupId,
+//   withdrawalId,
+//   requestingUserId = null
+// ) => {
+//   const query = `
+//     SELECT 
+//       a.id AS approval_id,
+//       a.approver_user_id,
+//       u.name AS approver_name,
+//       u.email AS approver_email,
+//       'APPROVED' AS status,
+//       a.created_at AS approved_at
+//     FROM approval a
+//     JOIN withdrawal_request wr ON wr.id = a.withdrawal_id
+//     JOIN "user" u ON u.id = a.approver_user_id
+//     WHERE a.withdrawal_id = $1 AND wr.group_id = $2
+//     ORDER BY a.created_at ASC
+//   `;
+
+//   const { rows } = await pool.query(query, [withdrawalId, groupId]);
+
+//   let isAdmin = false;
+//   if (requestingUserId) {
+//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
+//   }
+
+//   return rows.map((row) => {
+//     const dec = decryptFields(row, USER_SECURE_FIELDS);
+//     if (!isAdmin) {
+//       const { approver_email, ...rest } = dec;
+//       return rest;
+//     }
+//     return dec;
+//   });
+// };
+
 
 exports.getWithdrawalApprovalHistory = async (
   groupId,
@@ -605,15 +791,13 @@ exports.getWithdrawalApprovalHistory = async (
   }
 
   return rows.map((row) => {
-    const dec = decryptFields(row, USER_SECURE_FIELDS);
-    if (!isAdmin) {
-      const { approver_email, ...rest } = dec;
-      return rest;
+    const dec = decryptFields(row, WITHDRAWAL_ALL_SECURE_FIELDS);
+    if (!isAdmin && dec.approver_email) {
+      return { ...dec, approver_email: maskEmail(dec.approver_email) };
     }
     return dec;
   });
 };
-
 exports.getGroupMemberRole = async (groupId, userId) => {
   const query = `
     SELECT role_in_group
