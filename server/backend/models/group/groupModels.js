@@ -40,17 +40,22 @@ exports.getContributions = async (groupId) => {
 };
 
 exports.insertGroup = async ({
-    name,
-    description,
-    rule_template,
-    approvals_required,
-    approvals_cap,
-    created_by
+  name,
+  description,
+  rule_template,
+  approvals_required,
+  approvals_cap,
+  created_by,
 }) => {
-    const created_at = new Date();
+  const client = await pool.connect();
 
-    const query = `
-        INSERT INTO "group" (
+  try {
+    await client.query("BEGIN");
+
+    const createdAt = new Date();
+
+    const groupQuery = `
+      INSERT INTO "group" (
         name,
         description,
         rule_template,
@@ -58,25 +63,63 @@ exports.insertGroup = async ({
         approvals_cap,
         created_by,
         created_at
-        ) VALUES (
+      ) VALUES (
         $1, $2, $3, $4, $5, $6, $7
-        ) RETURNING
+      ) RETURNING
         id, name, description, rule_template, approvals_required, approvals_cap, created_by, created_at
     `;
 
-    const values = [
-        name,
-        description,
-        rule_template,
-        approvals_required,
-        approvals_cap,
-        created_by,
-        created_at
+    const groupValues = [
+      name,
+      description,
+      rule_template,
+      approvals_required,
+      approvals_cap,
+      created_by,
+      createdAt,
     ];
 
-    const { rows } = await pool.query(query, values);
-    return rows[0];
-}
+    const { rows: groupRows } = await client.query(groupQuery, groupValues);
+    const createdGroup = groupRows[0];
+
+    if (!createdGroup) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const membershipQuery = `
+      INSERT INTO group_membership (
+        group_id,
+        user_id,
+        role_in_group,
+        joined_at
+      ) VALUES (
+        $1, $2, 'OWNER', $3
+      )
+      ON CONFLICT (group_id, user_id) DO NOTHING
+      RETURNING
+        id, group_id, user_id, role_in_group, joined_at
+    `;
+
+    const { rows: membershipRows } = await client.query(membershipQuery, [
+      createdGroup.id,
+      created_by,
+      createdAt,
+    ]);
+
+    await client.query("COMMIT");
+
+    return {
+      ...createdGroup,
+      membership: membershipRows[0] || null,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+};
 
 
 exports.getMyGroups = async (userId) => {
@@ -211,35 +254,6 @@ exports.isGroupAdmin = async (userId, groupId) => {
   return sanitized;
 };
 
-// const sanitizeWithdrawal = (withdrawal, isAdmin = false) => {
-//   if (!withdrawal) return null;
-
-//   const sanitized = { ...withdrawal };
-
-//   if (!isAdmin) {
-    
-//     if (sanitized.requester_email) {
-//       const [local, domain] = sanitized.requester_email.split("@");
-//       sanitized.requester_email =
-//         local.length > 2
-//           ? `${local[0]}***${local.slice(-1)}@${domain}`
-//           : `***@${domain}`;
-//     }
-
-//     if (sanitized.beneficiary && typeof sanitized.beneficiary === "object") {
-//       const ben = { ...sanitized.beneficiary };
-//       if (ben.account_number && typeof ben.account_number === "string") {
-//         ben.account_number =
-//           ben.account_number.length > 4
-//             ? "****" + ben.account_number.slice(-4)
-//             : "****";
-//       }
-//       sanitized.beneficiary = ben;
-//     }
-//   }
-
-//   return sanitized;
-// };
 
 const sanitizeWithdrawal = (withdrawal, isAdmin = false) => {
   if (!withdrawal) return null;
@@ -526,57 +540,6 @@ exports.groupActivity = async (groupId, limit = 20) => {
 };
 
 
-// exports.getGroupWithdrawals = async (
-//   groupId,
-//   page = 1,
-//   pageSize = 20,
-//   requestingUserId = null,
-//   status = null
-// ) => {
-//   const offset = (page - 1) * pageSize;
-//   const queryParams = [groupId];
-//   let statusClause = "";
-
-//   if (status) {
-//     queryParams.push(status);
-//     statusClause = `AND wr.status = $${queryParams.length}`;
-//   }
-
-//   queryParams.push(pageSize, offset);
-
-//   const query = `
-//     SELECT 
-//       wr.id,
-//       wr.group_id,
-//       wr.amount_kobo,
-//       wr.beneficiary,
-//       wr.reason,
-//       wr.status,
-//       wr.requested_by,
-//       u.name AS requester_name,
-//       u.email AS requester_email,
-//       wr.expires_at,
-//       wr.created_at
-//     FROM withdrawal_request wr
-//     JOIN "user" u ON u.id = wr.requested_by
-//     WHERE wr.group_id = $1 ${statusClause}
-//     ORDER BY wr.created_at DESC
-//     LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}
-//   `;
-
-//   const { rows } = await pool.query(query, queryParams);
-
-//   let isAdmin = false;
-//   if (requestingUserId) {
-//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
-//   }
-
-//   return rows.map((row) => {
-//     const dec = decryptFields(row, USER_SECURE_FIELDS);
-//     return sanitizeWithdrawal(dec, isAdmin);
-//   });
-// };
-
 exports.getGroupWithdrawals = async (
   groupId,
   page = 1,
@@ -646,46 +609,6 @@ exports.getGroupWithdrawalCount = async (groupId, status = null) => {
 };
 
 
-// exports.getGroupWithdrawalById = async (
-//   groupId,
-//   withdrawalId,
-//   requestingUserId = null
-// ) => {
-//   const query = `
-//     SELECT 
-//       wr.id,
-//       wr.group_id,
-//       g.name AS group_name,
-//       wr.amount_kobo,
-//       wr.beneficiary,
-//       wr.reason,
-//       wr.status,
-//       wr.requested_by,
-//       u.name AS requester_name,
-//       u.email AS requester_email,
-//       g.approvals_required,
-//       wr.expires_at,
-//       wr.created_at
-//     FROM withdrawal_request wr
-//     JOIN "user" u ON u.id = wr.requested_by
-//     JOIN "group" g ON g.id = wr.group_id
-//     WHERE wr.id = $1 AND wr.group_id = $2
-//   `;
-
-//   const { rows } = await pool.query(query, [withdrawalId, groupId]);
-//   if (!rows.length) return null;
-
-//   const dec = decryptFields(rows[0], USER_SECURE_FIELDS);
-
-//   // Check admin rights for data minimization
-//   let isAdmin = false;
-//   if (requestingUserId) {
-//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
-//   }
-
-//   return sanitizeWithdrawal(dec, isAdmin);
-// };
-
 exports.getGroupWithdrawalById = async (
   groupId,
   withdrawalId,
@@ -725,43 +648,6 @@ exports.getGroupWithdrawalById = async (
   return sanitizeWithdrawal(dec, isAdmin);
 };
 
-// exports.getWithdrawalApprovalHistory = async (
-//   groupId,
-//   withdrawalId,
-//   requestingUserId = null
-// ) => {
-//   const query = `
-//     SELECT 
-//       a.id AS approval_id,
-//       a.approver_user_id,
-//       u.name AS approver_name,
-//       u.email AS approver_email,
-//       'APPROVED' AS status,
-//       a.created_at AS approved_at
-//     FROM approval a
-//     JOIN withdrawal_request wr ON wr.id = a.withdrawal_id
-//     JOIN "user" u ON u.id = a.approver_user_id
-//     WHERE a.withdrawal_id = $1 AND wr.group_id = $2
-//     ORDER BY a.created_at ASC
-//   `;
-
-//   const { rows } = await pool.query(query, [withdrawalId, groupId]);
-
-//   let isAdmin = false;
-//   if (requestingUserId) {
-//     isAdmin = await exports.isGroupAdmin(requestingUserId, groupId);
-//   }
-
-//   return rows.map((row) => {
-//     const dec = decryptFields(row, USER_SECURE_FIELDS);
-//     if (!isAdmin) {
-//       const { approver_email, ...rest } = dec;
-//       return rest;
-//     }
-//     return dec;
-//   });
-// };
-
 
 exports.getWithdrawalApprovalHistory = async (
   groupId,
@@ -798,6 +684,7 @@ exports.getWithdrawalApprovalHistory = async (
     return dec;
   });
 };
+
 exports.getGroupMemberRole = async (groupId, userId) => {
   const query = `
     SELECT role_in_group

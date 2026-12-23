@@ -99,6 +99,7 @@ const pinSchema = Joi.object({
 exports.approveWithdrawal = async (req, res) => {
   const withdrawalId = req.params.withdrawal_id;
   const userId = req.user.id;
+  const client = await pool.connect();
 
   try {
 
@@ -147,7 +148,6 @@ exports.approveWithdrawal = async (req, res) => {
       });
     }
 
-    const client = await pool.connect();
     await client.query('BEGIN');
 
     try {
