@@ -4,6 +4,7 @@ const {
   LEDGER_SECURE_FIELDS,
   USER_SECURE_FIELDS,
   WITHDRAWAL_SECURE_FIELDS,
+  ACCOUNT_SECURE_FIELDS
 } = require('../../utils/secureFieldMaps');
 
 const WITHDRAWAL_ALL_SECURE_FIELDS = Array.from(
@@ -483,8 +484,9 @@ exports.getGroupDepositAccount = async (groupId) => {
     return null;
   }
 
-  return res.rows[0];
+  return decryptFields(res.rows[0], ACCOUNT_SECURE_FIELDS);
 };
+
 
 exports.groupActivity = async (groupId, limit = 20) => {
   const q = `
@@ -628,6 +630,8 @@ exports.getGroupWithdrawalById = async (
       u.email AS requester_email,
       g.approvals_required,
       wr.expires_at,
+      wr.executed_at,
+      wr.reference,
       wr.created_at
     FROM withdrawal_request wr
     JOIN "user" u ON u.id = wr.requested_by
@@ -647,7 +651,6 @@ exports.getGroupWithdrawalById = async (
 
   return sanitizeWithdrawal(dec, isAdmin);
 };
-
 
 exports.getWithdrawalApprovalHistory = async (
   groupId,

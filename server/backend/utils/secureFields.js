@@ -1,61 +1,15 @@
-// const { encrypt, decrypt } = require('./cryptoHelper');
-
-// // Encrypt specified keys on a plain JS object
-// function encryptFields(obj, fields) {
-//   if (!obj) return obj;
-//   const clone = { ...obj };
-
-//   for (const key of fields) {
-//     const val = clone[key];
-//     if (val === undefined || val === null) continue;
-
-//     // JSON for objects, string for primitives
-//     const raw = typeof val === 'object' ? JSON.stringify(val) : String(val);
-//     clone[key] = encrypt(raw);
-//   }
-//   return clone;
-// }
-
-// // utils/secureFields.js (cont.)
-// function decryptFields(row, fields) {
-//   if (!row) return row;
-//   const clone = { ...row };
-
-//   for (const key of fields) {
-//     const val = clone[key];
-//     if (val === undefined || val === null) continue;
-
-//     try {
-//       const plain = decrypt(val);
-
-//       // Try JSON first, fall back to string
-//       try {
-//         clone[key] = JSON.parse(plain);
-//       } catch {
-//         clone[key] = plain;
-//       }
-//     } catch {
-//       // If decrypt fails, leave value as-is (logs will catch it)
-//       clone[key] = val;
-//     }
-//   }
-//   return clone;
-// }
-
-// module.exports = { encryptFields, decryptFields };
-
-
-// utils/secureFields.js
+//utils/secureFields.js
 const { encrypt, decrypt } = require('./cryptoHelper');
 
 function extractCipherText(val) {
   if (typeof val === 'string') {
-    if (val.startsWith('v1:')) {
-      return val;
+    const trimmed = val.trim();
+    if (trimmed.startsWith('v1:')) {
+      return trimmed;
     }
-    if (val.trim().startsWith('{')) {
+    if (trimmed.startsWith('{')) {
       try {
-        const parsed = JSON.parse(val);
+        const parsed = JSON.parse(trimmed);
         if (parsed && typeof parsed.encrypted === 'string') {
           return parsed.encrypted;
         }
